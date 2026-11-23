@@ -1,5 +1,9 @@
 # QSED-Fusion-RIPE and QVN-RIPE benchmark upgrade
 
+## Primary method for planar homography estimation
+
+QSED-Fusion-RIPE + ECC uses the Stage 1 model warmed up for 8,000 steps. The model extracts keypoints and 256-dimensional descriptors. Mutual nearest neighbors produce the sparse correspondences, PoseLib estimates the initial homography, and ECC refines it in the overlapping image region. The implementation accepts the refinement when image correlation improves and the update stays consistent with the sparse correspondences. The sparse Stage 1 run and the Stage 2 experiments provide comparison points. [Evaluator](../scripts/eval_hpatches.py#L50) · [Stage 1 + ECC report](benchmarks/hpatches/stage1_ecc/hpatches_results.txt)
+
 ## What the saved runs show
 
 RIPE Table 2 reports **37.93 / 58.93 / 69.20** on HPatches at 1/3/5 px and **55.11 / 68.34 / 78.03** on MegaDepth-1500 at 5/10/20°. Scores are AUC percentages. The reference uses mutual nearest neighbors and PoseLib. [RIPE paper](https://openaccess.thecvf.com/content/ICCV2025/papers/Kunzel_RIPE_Reinforcement_Learning_on_Unlabeled_Image_Pairs_for_Robust_Keypoint_ICCV_2025_paper.pdf)
@@ -14,7 +18,7 @@ RIPE Table 2 reports **37.93 / 58.93 / 69.20** on HPatches at 1/3/5 px and **55.
 | Same QSED warmup with bounded fusion at inference | 580, OpenCV 3 px | 27.67 | 61.54 | 73.67 |
 | QSED Stage 1 step 8,000 | 540, PoseLib 0.5 px | **31.23** | **55.67** | **67.60** |
 | QSED Stage 1 with quadratic peak localization experiment | 540, PoseLib 0.5 px | 28.83 | 54.83 | 66.77 |
-| Same warmup with PoseLib and photometric ECC refinement | 540, PoseLib 0.5 px + ECC | **34.82** | **63.38** | **73.86** |
+| **QSED-Fusion-RIPE + ECC (primary)** | 540, PoseLib 0.5 px + ECC | **34.82** | **63.38** | **73.86** |
 | QSED Stage 2 step 20,000 | 540, PoseLib 0.5 px | 23.23 | 44.28 | 56.41 |
 | QSED Stage 2 step 20,000 with ECC | 540, PoseLib 0.5 px + ECC | 30.33 | 56.57 | 66.77 |
 
@@ -71,15 +75,15 @@ The Stage 2 policy now uses Sampson-weighted inlier rewards and a small outlier 
 
 Use the Python files in the workspace for this revision. The archived notebooks and ZIP packages contain earlier snapshots.
 
-### 1. Establish the sparse HPatches baseline
+### 1. Reproduce the primary method and sparse comparison
 
 Run from the QSED project root. `timm` is required by the supplied QSED checkpoint and `poselib` is required by the default benchmark.
 
 ```text
 python -m pip install -r requirements.txt
 python -m pip install poselib
-python scripts/eval_hpatches.py --checkpoint checkpoints/qsed_fusion/qsed_fusion_stage1_step8000.pt --output-dir outputs/ripe_audit/warmup_glue_factory
 python scripts/eval_hpatches.py --checkpoint checkpoints/qsed_fusion/qsed_fusion_stage1_step8000.pt --refine-ecc --output-dir outputs/ripe_audit/warmup_ecc
+python scripts/eval_hpatches.py --checkpoint checkpoints/qsed_fusion/qsed_fusion_stage1_step8000.pt --output-dir outputs/ripe_audit/warmup_glue_factory
 ```
 
 The local defaults use 480 px on the short side, 1,024 keypoints, mutual nearest neighbors, PoseLib at 0.5 px, and the eight sequence exclusions from the RIPE authors' Glue Factory fork. The local resize and AUC implementations differ slightly from Glue Factory. The authors' fork also configures a 1,600 px long side for MegaDepth under `ripe+NN`, while Table 2 specifies 1,200 px for sparse methods. Record the actual configuration in any published comparison. [Authors' reproduction instructions](https://github.com/fraunhoferhhi/RIPE#reproduce-the-results) · [Glue Factory configuration](https://github.com/JohannesK14/glue-factory/blob/main/gluefactory/configs/ripe%2BNN.yaml)

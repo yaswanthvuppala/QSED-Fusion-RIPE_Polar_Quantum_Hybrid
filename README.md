@@ -2,6 +2,12 @@
 
 See [RIPE architecture, training changes, and measured results](docs/RIPE_BENCHMARK_UPGRADE.md) for the current workflow and checkpoint comparisons.
 
+## Primary HPatches method
+
+**QSED-Fusion-RIPE + ECC** uses the Stage 1 checkpoint at 8,000 steps. It matches the learned descriptors with mutual nearest neighbors, estimates a homography with PoseLib, and uses Enhanced Correlation Coefficient (ECC) alignment to refine it.
+
+On the 540-pair Glue Factory split, it scored **34.82 / 63.38 / 73.86% AUC** at 1/3/5 px. The 3 px and 5 px scores exceed RIPE's published values by **4.45** and **4.66 percentage points**. RIPE's 1 px score is higher. The comparison includes the ECC refinement in our pipeline. [Stage 1 + ECC report](docs/benchmarks/hpatches/stage1_ecc/hpatches_results.txt) · [RIPE Table 2](https://openaccess.thecvf.com/content/ICCV2025/papers/Kunzel_RIPE_Reinforcement_Learning_on_Unlabeled_Image_Pairs_for_Robust_Keypoint_ICCV_2025_paper.pdf)
+
 ## Repository layout
 
 | Folder | Contents |
@@ -93,9 +99,8 @@ python scripts/train.py --stage 2 \
 
 ### 4. Local Benchmark Evaluation
 ```bash
-# HPatches (short side 480, top 1024 kpts)
-python scripts/eval_hpatches.py --dataset-dir data/hpatches-sequences-release \
-  --checkpoint checkpoints/qsed_fusion_geometry/qsed_fusion_final.pt
+# Primary HPatches method (540 pairs, short side 480, 1024 keypoints)
+python scripts/eval_hpatches.py --dataset-dir data/hpatches-sequences-release --checkpoint checkpoints/qsed_fusion/qsed_fusion_stage1_step8000.pt --refine-ecc --output-dir outputs/ripe_audit/warmup_ecc
 
 # MegaDepth-1500 (long side 1200, top 2048 kpts; indices bundled in indices/megadepth_indices/)
 python scripts/eval_megadepth.py --dataset-dir data/megadepth_test_1500 \
@@ -116,4 +121,4 @@ python scripts/run_ablations.py --dataset-dir data/hpatches-sequences-release \
 
 - **Chunked Pure-`bmm` Quantum Spectral Engine (`src/feature/fast_quantum_ops.py`):** Replaces cuSOLVER `torch.linalg.eigvalsh` (which caused the CUDA 13.0 `90.45 GiB` OOM on 24 polar probes) and Python Jacobi loops with contiguous 3-D `torch.bmm` coupled Newton-Schulz iterations + degree-6 minimax trace-polynomial Von Neumann entropy in chunks `<= 16,384` (safely below CUDA `gridDim.z = 65,535`).
 - **Thread- & Fork-Safe Execution (Fixes `SIGSEGV: 11` on Kaggle PyTorch 2.11 / Python 3.13):** Uses clean single-GPU execution (no `nn.DataParallel` AMP thread race), `cv2.setNumThreads(0)`, `cv2.ocl.setUseOpenCL(False)`, `num_workers=0` with `pin_memory=True`, and `faulthandler.enable()` in `scripts/train.py`.
-- **Fast Single-T4 Defaults:** Trains at `384px` with `train_top_k: 512`, while evaluating at full RIPE Table 2 parity (`480px / 1024 kpts` HPatches, `1200px / 2048 kpts` MegaDepth-1500, and Oxford Affine).
+- **Fast Single-T4 Defaults:** Trains at `384px` with `train_top_k: 512`. The local HPatches evaluator uses a 480 px short side and 1,024 keypoints. The local MegaDepth evaluator uses a 1,200 px long side and 2,048 keypoints.
