@@ -1,0 +1,51 @@
+model:
+  backbone: "convnext_tiny"      # Uses timm convnext_tiny if installed, else built-in ConvNeXtLiteFPN
+  pretrained: true
+  fpn_channels: [64, 128, 256, 384]
+  cell_size: 8                   # m = 8 matching RIPE Table 1
+  density_rank: 8                # r = 8 Hermitian PSD density matrix (8x8 -> 36 upper-tri entries)
+  semantic_dim: 192              # Multi-scale hyper-column descriptor dim
+  quantum_dim: 64                # Matrix square-root fidelity + spectral entropy/purity dim
+  descriptor_dim: 256            # Total L2-normalized descriptor dim (matches RIPE d=256)
+  soft_argmax_tau: 0.5           # Sub-pixel refinement temperature
+  max_deform_offset: 1.5         # Max deformable neighborhood offset (pixels at feature scale)
+  use_quantum_branch: true       # Ablation switch
+  scalar_entropy_only: false     # Ablation switch (Variant 2)
+  use_entropy_gate: true
+  train_max_cells: 1024          # Caps training cells per image for comfortable T4 VRAM         # Spectral saliency gating on detector acceptance
+
+training:
+  seed: 42
+  image_size: 448                # Matches RIPE Table 1 (h, w = 560)
+  batch_size: 6
+  grad_accum_steps: 4            # Effective batch size = 24
+  stage1_steps: 15000            # Homography + photometric/night warmup
+  stage2_steps: 65000            # Binary-pair Sampson-Advantage RL fine-tuning
+  lr_backbone: 5.0e-4
+  lr_heads: 1.0e-3
+  stage2_lr_scale: 0.2
+  min_lr: 1.0e-6
+  weight_decay: 1.0e-4
+  grad_clip_norm: 1.0
+  use_amp: true
+  amp_dtype: "bfloat16"
+  sampson_sigma: 1.5
+  ransac_thresh: 1.5
+  epipolar_min_inliers: 16
+  epipolar_min_inlier_ratio: 0.25
+  low_prob_eps: -7.0e-8
+  low_prob_ramp_frac: 0.33
+  desc_loss_weight: 5.0
+  infonce_tau: 0.07
+  qjsd_weight: 0.25
+  qjsd_margin: 0.25
+  neg_margin: 1.0
+  ema_baseline_momentum: 0.99
+
+evaluation:
+  hpatches_short_side: 480
+  hpatches_top_k: 1024
+  megadepth_long_side: 1200
+  megadepth_top_k: 2048
+  ransac_thresh_hpatches: 3.0
+  ransac_thresh_megadepth: 0.5

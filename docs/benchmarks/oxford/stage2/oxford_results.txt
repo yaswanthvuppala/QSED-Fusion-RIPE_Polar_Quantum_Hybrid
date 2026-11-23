@@ -1,0 +1,12 @@
+Sequence   | Challenge            | AUC@1px | AUC@3px | AUC@5px
+------------------------------------------------------------------
+graf       | Viewpoint (Planar)   |   2.06% |  29.70% |  46.63%
+wall       | Viewpoint (Planar)   |   0.00% |   8.84% |  24.67%
+boat       | Scale & Rotation     |  11.76% |  30.55% |  34.92%
+bark       | Scale & Rotation     |   0.00% |   7.29% |  12.41%
+bikes      | Image Blur           |   7.99% |  45.83% |  59.85%
+trees      | Image Blur           |   0.00% |  23.32% |  36.13%
+leuven     | Illumination Change  |  40.45% |  78.44% |  87.09%
+ubc        | JPEG Compression     |  78.14% |  92.71% |  95.63%
+==================================================================
+OVERALL    | All 8 Sequences      |  17.55% |  39.59% |  49.67%

@@ -1,0 +1,35 @@
+# Datasets, trained weights, and generated runs
+/data/
+/QVN-RIPE_EndToEnd_Quantum_RL/data/
+checkpoints/
+outputs/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.zip
+*.log
+/download (5).txt
+
+# Python and notebook caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Local tools and credentials
+graphify-out/
+.vscode/
+.idea/
+.env
+.env.*
+!.env.example
+kaggle.json
+.DS_Store
+Thumbs.db

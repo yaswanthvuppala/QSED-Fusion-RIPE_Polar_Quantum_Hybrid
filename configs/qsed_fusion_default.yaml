@@ -1,0 +1,48 @@
+model:
+  backbone: "resnet34"
+  pretrained: true
+  freeze_backbone: false
+  lora_rank: 8
+  fpn_channels: [64, 128, 256, 256]
+  descriptor_dim: 256
+  polar_rings: [2.0, 4.5, 8.0]
+  polar_sectors: 8
+  polar_rank: 6
+  use_polar_quantum: true
+  use_gated_fusion: true
+  quantum_residual_weight: null  # Set 0.25 for a bounded fusion training ablation.
+  train_top_k: 512
+
+training:
+  seed: 42
+  image_size: 384
+  batch_size: 4
+  grad_accum_steps: 2
+  stage1_steps: 8000
+  stage2_steps: 20000
+  lr_backbone: 3.0e-4
+  lr_heads: 1.0e-3
+  stage2_lr_scale: 0.2
+  min_lr: 1.0e-6
+  weight_decay: 1.0e-4
+  grad_clip_norm: 1.0
+  use_amp: true
+  amp_dtype: "float16"
+  infonce_tau: 0.07
+  orient_weight: 0.5
+  scale_weight: 0.5
+  polar_consistency_weight: 0.3
+  epipolar_ransac_thresh: 1.5
+  epipolar_sigma: 1.5
+  epipolar_min_inliers: 16
+  epipolar_min_inlier_ratio: 0.25
+  neg_margin: 1.0
+  distill_weight: 0.0
+
+evaluation:
+  hpatches_short_side: 480
+  hpatches_top_k: 1024
+  megadepth_long_side: 1200
+  megadepth_top_k: 2048
+  ransac_thresh_hpatches: 3.0
+  ransac_thresh_megadepth: 0.5
