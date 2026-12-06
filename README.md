@@ -8,6 +8,8 @@ See [RIPE architecture, training changes, and measured results](docs/RIPE_BENCHM
 
 On the 540-pair Glue Factory split, it scored **34.82 / 63.38 / 73.86% AUC** at 1/3/5 px. The 3 px and 5 px scores exceed RIPE's published values by **4.45** and **4.66 percentage points**. RIPE's 1 px score is higher. The comparison includes the ECC refinement in our pipeline. [Stage 1 + ECC report](docs/benchmarks/hpatches/stage1_ecc/hpatches_results.txt) · [RIPE Table 2](https://openaccess.thecvf.com/content/ICCV2025/papers/Kunzel_RIPE_Reinforcement_Learning_on_Unlabeled_Image_Pairs_for_Robust_Keypoint_ICCV_2025_paper.pdf)
 
+On MegaDepth-1500, Stage 1 scored **46.25 / 58.57 / 68.44% AUC** at 5/10/20° with MNN and PoseLib. A patch-level ECC experiment scored **45.22 / 58.14 / 68.17%**. Both results were below RIPE's published relative-pose scores. [MegaDepth report](docs/benchmarks/megadepth/stage1/megadepth_results.txt)
+
 ## Repository layout
 
 | Folder | Contents |
@@ -102,9 +104,8 @@ python scripts/train.py --stage 2 \
 # Primary HPatches method (540 pairs, short side 480, 1024 keypoints)
 python scripts/eval_hpatches.py --dataset-dir data/hpatches-sequences-release --checkpoint checkpoints/qsed_fusion/qsed_fusion_stage1_step8000.pt --refine-ecc --output-dir outputs/ripe_audit/warmup_ecc
 
-# MegaDepth-1500 (long side 1200, top 2048 kpts; indices bundled in indices/megadepth_indices/)
-python scripts/eval_megadepth.py --dataset-dir data/megadepth_test_1500 \
-  --checkpoint checkpoints/qsed_fusion_geometry/qsed_fusion_final.pt
+# MegaDepth-1500 (Glue Factory export, 1200 px long side, 2048 keypoints)
+python scripts/eval_megadepth.py --dataset-dir data/megadepth1500 --checkpoint checkpoints/qsed_fusion/qsed_fusion_stage1_step8000.pt --refine-ecc --output-dir outputs/ripe_audit/megadepth_stage1_ecc
 
 # Oxford Affine (auto-downloads ~50 MB)
 python scripts/eval_oxford.py --download --checkpoint checkpoints/qsed_fusion_geometry/qsed_fusion_final.pt

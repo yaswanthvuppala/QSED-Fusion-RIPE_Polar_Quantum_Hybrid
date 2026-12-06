@@ -1,5 +1,10 @@
 """MegaDepth-1500 relative pose evaluation for QSED-Fusion-RIPE."""
-import argparse, os, sys, time, yaml, cv2, numpy as np, torch
+import argparse, csv, os, sys, yaml, cv2, numpy as np, torch
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from functools import lru_cache
+from pathlib import Path
 from tqdm import tqdm
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from src.feature.gated_fusion_model import load_qsed_fusion_checkpoint
@@ -84,6 +89,87 @@ def load_resized_long_side(path: str, long_side: int = 1200):
     return img, np.diag([img.shape[1] / w, img.shape[0] / h, 1.0])
 
 
+def load_megadepth_pairs(dataset_dir, indices_dir):
+    """Read the official Glue Factory export or the bundled LoFTR pair indices."""
+    root = Path(dataset_dir)
+    if (root / "views.txt").is_file() and (root / "pairs.txt").is_file():
+        views = {}
+        for line in (root / "views.txt").read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            name, *fields = line.split()
+            pose = np.eye(4, dtype=np.float64)
+            pose[:3, :3] = np.asarray(fields[:9], dtype=np.float64).reshape(3, 3)
+            pose[:3, 3] = np.asarray(fields[9:12], dtype=np.float64)
+            camera_model, *params = fields[12:]
+            if camera_model == "PINHOLE":
+                fx, fy, cx, cy = map(float, params[2:])
+            elif camera_model == "SIMPLE_PINHOLE":
+                fx, cx, cy = map(float, params[2:])
+                fy = fx
+            else:
+                raise ValueError(f"Unsupported MegaDepth camera model {camera_model!r} for {name}")
+            intrinsics = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=np.float64)
+            views[name] = intrinsics, pose
+        pairs = []
+        for line in (root / "pairs.txt").read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            first, second = line.split()
+            camera0, pose0 = views[first]
+            camera1, pose1 = views[second]
+            pairs.append((f"images/{first}", f"images/{second}", camera0, camera1, pose0, pose1))
+        return pairs, "Glue Factory", 0.5
+
+    indices_dir = Path(indices_dir)
+    list_path = indices_dir / "megadepth_test_1500.txt"
+    names = list_path.read_text(encoding="utf-8").split() if list_path.is_file() else sorted(p.name for p in indices_dir.glob("*.npz"))
+    pairs = []
+    for name in names:
+        path = indices_dir / (name if name.endswith(".npz") else f"{name}.npz")
+        loaded = np.load(path, allow_pickle=True)
+        with (nullcontext(loaded) if isinstance(loaded, dict) else loaded) as data:
+            paths, intrinsics, poses = data["image_paths"], data["intrinsics"], data["poses"]
+            for info in data["pair_infos"]:
+                first, second = info[0]
+                pairs.append((paths[first], paths[second], intrinsics[first], intrinsics[second], poses[first], poses[second]))
+    return pairs, "LoFTR indices", 0.0
+
+
+def refine_matches_ecc(gray0, gray1, pts0, pts1):
+    """Refine small target-keypoint offsets using independent patch translations."""
+    radius, max_shift = 8, 1.5
+    patch_size = (2 * radius + 1, 2 * radius + 1)
+    margin = radius + 3
+    size0, size1 = np.asarray(gray0.shape[::-1]), np.asarray(gray1.shape[::-1])
+    valid0 = np.all((pts0 >= margin) & (pts0 < size0 - margin), axis=1)
+    valid1 = np.all((pts1 >= margin) & (pts1 < size1 - margin), axis=1)
+    criteria = cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 12, 1e-4
+    updated = pts1.copy()
+    accepted = 0
+    for i in np.flatnonzero(valid0 & valid1):
+        ref = cv2.getRectSubPix(gray0, patch_size, tuple(pts0[i]))
+        target = cv2.getRectSubPix(gray1, patch_size, tuple(pts1[i]))
+        if ref.std() < 4.0 or target.std() < 4.0:
+            continue
+        try:
+            _, warp = cv2.findTransformECC(
+                ref, target, np.eye(2, 3, dtype=np.float32), cv2.MOTION_TRANSLATION, criteria, None, 3,
+            )
+            shift = warp[:, 2]
+            if not np.isfinite(shift).all() or not 0.05 <= np.linalg.norm(shift) <= max_shift:
+                continue
+            candidate = pts1[i] + shift
+            patch = cv2.getRectSubPix(gray1, patch_size, tuple(candidate))
+            corr = cv2.computeECC(ref, patch)
+            if corr >= 0.7 and corr > cv2.computeECC(ref, target) + 0.005:
+                updated[i] = candidate
+                accepted += 1
+        except cv2.error:
+            continue
+    return updated, accepted
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/qsed_fusion_default.yaml")
@@ -95,12 +181,16 @@ def main():
     p.add_argument("--long-side", type=int, default=1200)
     p.add_argument("--ransac-thresh", type=float, default=0.5)
     p.add_argument("--estimator", choices=("poselib", "opencv"), default="poselib")
+    p.add_argument("--refine-ecc", action="store_true", help="Also evaluate per-match ECC patch refinement before pose estimation")
+    p.add_argument("--pose-workers", type=int, default=min(6, os.cpu_count() or 1))
     p.add_argument("--output-dir", default="outputs/megadepth_qsed_fusion")
     args = p.parse_args()
     if not os.path.isdir(args.dataset_dir):
         p.error(f"MegaDepth image directory is missing: {args.dataset_dir}")
     if args.num_pairs <= 0:
         p.error("--num-pairs must be positive")
+    if args.pose_workers <= 0:
+        p.error("--pose-workers must be positive")
     if args.estimator == "poselib":
         try:
             import poselib
@@ -110,23 +200,7 @@ def main():
         cfg = yaml.safe_load(fp)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    list_txt = os.path.join(args.indices_dir, "megadepth_test_1500.txt")
-    npz_names = []
-    if os.path.isfile(list_txt):
-        with open(list_txt) as fp:
-            npz_names = [line.strip() for line in fp if line.strip()]
-    elif os.path.isdir(args.indices_dir):
-        npz_names = [f for f in os.listdir(args.indices_dir) if f.endswith(".npz")]
-
-    pairs = []
-    for name in npz_names:
-        npz_p = os.path.join(args.indices_dir, name if name.endswith(".npz") else f"{name}.npz")
-        with np.load(npz_p, allow_pickle=True) as data:
-            paths, intrinsics, poses = data["image_paths"], data["intrinsics"], data["poses"]
-            for info in data["pair_infos"]:
-                i0, i1 = info[0]
-                pairs.append((paths[i0], paths[i1], intrinsics[i0], intrinsics[i1], poses[i0], poses[i1]))
-
+    pairs, layout, pixel_offset = load_megadepth_pairs(args.dataset_dir, args.indices_dir)
     if len(pairs) < args.num_pairs:
         p.error(f"Requested {args.num_pairs} MegaDepth pairs, found {len(pairs)} under {args.indices_dir}")
     pairs = pairs[:args.num_pairs]
@@ -134,42 +208,73 @@ def main():
         if not os.path.isfile(os.path.join(args.dataset_dir, name)):
             p.error(f"MegaDepth image listed in the index is missing: {name}")
     model = load_qsed_fusion_checkpoint(args.checkpoint, cfg, device)
+    cv2.setNumThreads(1)
 
-    errors, latencies = [], []
-    for p0, p1, K0, K1, T0, T1 in tqdm(pairs, desc="MegaDepth-1500"):
-        img0, s0 = load_resized_long_side(os.path.join(args.dataset_dir, str(p0)), args.long_side)
-        img1, s1 = load_resized_long_side(os.path.join(args.dataset_dir, str(p1)), args.long_side)
-        if img0 is None or img1 is None:
-            raise ValueError(f"Unreadable MegaDepth pair: {p0!r}, {p1!r}")
-        t0 = time.perf_counter(); k0, d0, _ = model.detect_and_compute(img0, args.top_k); latencies.append(time.perf_counter() - t0)
-        t0 = time.perf_counter(); k1, d1, _ = model.detect_and_compute(img1, args.top_k); latencies.append(time.perf_counter() - t0)
-        K0_s, K1_s = s0 @ K0, s1 @ K1
-        try:
-            T_rel = T1 @ np.linalg.inv(T0)
-        except Exception:
-            errors.append(180.0)
-            continue
-        if len(k0) < 5 or len(k1) < 5:
-            errors.append(180.0); continue
-        i0, i1 = mutual_nearest_neighbor_gpu(torch.from_numpy(d0).to(device), torch.from_numpy(d1).to(device))
-        pts0, pts1 = k0[i0.cpu().numpy()], k1[i1.cpu().numpy()]
+    @lru_cache(maxsize=512)
+    def features(path):
+        image, scale = load_resized_long_side(os.path.join(args.dataset_dir, str(path)), args.long_side)
+        if image is None:
+            raise ValueError(f"Unreadable MegaDepth image: {path!r}")
+        keypoints, descriptors, _ = model.detect_and_compute(image, args.top_k)
+        gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY) if args.refine_ecc else None
+        return keypoints, descriptors, image.shape, scale, gray
+
+    def estimate_error(pts0, pts1, K0, K1, shape0, shape1, truth):
         if args.estimator == "poselib":
-            R_est, t_est = estimate_pose_poselib(pts0, pts1, K0_s, K1_s, img0.shape, img1.shape, args.ransac_thresh)
+            R, t = estimate_pose_poselib(pts0, pts1, K0, K1, shape0, shape1, args.ransac_thresh)
         else:
-            R_est, t_est = estimate_relative_pose(pts0, pts1, K0_s, K1_s, args.ransac_thresh)
-        errors.append(180.0 if R_est is None else compute_pose_error_deg(T_rel[:3, :3], T_rel[:3, 3], R_est, t_est))
+            R, t = estimate_relative_pose(pts0, pts1, K0, K1, args.ransac_thresh)
+        return 180.0 if R is None else compute_pose_error_deg(truth[:3, :3], truth[:3, 3], R, t)
 
-    aucs = compute_pose_auc(errors)
+    def evaluate_pair(p0, p1, pts0, pts1, K0_s, K1_s, shape0, shape1, gray0, gray1, T_rel):
+        err = estimate_error(pts0 + pixel_offset, pts1 + pixel_offset, K0_s, K1_s, shape0, shape1, T_rel)
+        row = [p0, p1, len(pts0), err]
+        if args.refine_ecc:
+            refined, accepted = refine_matches_ecc(gray0, gray1, pts0, pts1)
+            err_ecc = estimate_error(pts0 + pixel_offset, refined + pixel_offset, K0_s, K1_s, shape0, shape1, T_rel) if accepted else err
+            row.extend([accepted, err_ecc])
+        return row
+
+    rows, pending = [], deque()
+    with ThreadPoolExecutor(max_workers=args.pose_workers) as pool, tqdm(total=len(pairs), desc="MegaDepth-1500") as progress:
+        for p0, p1, K0, K1, T0, T1 in pairs:
+            k0, d0, shape0, s0, gray0 = features(p0)
+            k1, d1, shape1, s1, gray1 = features(p1)
+            i0, i1 = mutual_nearest_neighbor_gpu(torch.from_numpy(d0).to(device), torch.from_numpy(d1).to(device))
+            pts0, pts1 = k0[i0.cpu().numpy()], k1[i1.cpu().numpy()]
+            pending.append(pool.submit(
+                evaluate_pair, p0, p1, pts0, pts1, s0 @ K0, s1 @ K1, shape0, shape1,
+                gray0, gray1, T1 @ np.linalg.inv(T0),
+            ))
+            if len(pending) >= 2 * args.pose_workers:
+                rows.append(pending.popleft().result())
+                progress.update()
+        while pending:
+            rows.append(pending.popleft().result())
+            progress.update()
+
+    aucs = compute_pose_auc([row[3] for row in rows])
     os.makedirs(args.output_dir, exist_ok=True)
     lines = ["=" * 78, "  MegaDepth-1500 Comparison (RIPE Table 2 Left vs QSED-Fusion-RIPE)", "=" * 78]
-    lines.append(f"Pairs: {len(pairs)} | Top K: {args.top_k} | Long side: {args.long_side} | Estimator: {args.estimator} | RANSAC threshold: {args.ransac_thresh}px")
+    lines.append(f"Pairs: {len(pairs)} | Dataset: {layout} | Checkpoint: {args.checkpoint}")
+    lines.append(f"Top K: {args.top_k} | Long side: {args.long_side} | Estimator: {args.estimator} | RANSAC threshold: {args.ransac_thresh}px")
     for m, (dim, lab, a5, a10, a20) in RIPE_MEGADEPTH.items():
         lines.append(f"  {m:<27} | {dim:>5} | {lab:^5} | {a5:>6.2f}% | {a10:>6.2f}% | {a20:>6.2f}%")
     lines.append(f"  {'QSED-Fusion-RIPE (Ours)':<27} | {model.descriptor_dim:>5} | {model.supervision:^5} | {aucs['AUC@5']:>6.2f}% | {aucs['AUC@10']:>6.2f}% | {aucs['AUC@20']:>6.2f}%")
+    columns = ["image0", "image1", "num_matches", "sparse_pose_error_deg"]
+    if args.refine_ecc:
+        ecc = compute_pose_auc([row[5] for row in rows])
+        lines.append(f"  {'QSED-Fusion-RIPE + patch ECC':<27} | {model.descriptor_dim:>5} | {model.supervision:^5} | {ecc['AUC@5']:>6.2f}% | {ecc['AUC@10']:>6.2f}% | {ecc['AUC@20']:>6.2f}%")
+        lines.append(f"Patch ECC accepted {sum(row[4] for row in rows)} updates in {sum(bool(row[4]) for row in rows)} pairs.")
+        columns.extend(["num_ecc_refinements", "ecc_pose_error_deg"])
     report = "\n".join(lines)
     print(report)
     with open(os.path.join(args.output_dir, "megadepth_results.txt"), "w", encoding="utf-8") as fp:
         fp.write(report + "\n")
+    with open(os.path.join(args.output_dir, "megadepth_per_pair.csv"), "w", newline="", encoding="utf-8") as fp:
+        writer = csv.writer(fp)
+        writer.writerow(columns)
+        writer.writerows(rows)
 
 
 if __name__ == "__main__":

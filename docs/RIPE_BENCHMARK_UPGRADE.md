@@ -34,9 +34,18 @@ The final Stage 2 checkpoint records 20,000 steps. Its manifest contains 2,000 p
 |---|---:|---:|---:|
 | RIPE Table 2 | 55.11 | 68.34 | 78.03 |
 | Historical QSED-24D baseline reported in the README | 0.20 | 0.77 | 3.58 |
-| Current QSED-Fusion-RIPE and QVN-RIPE checkpoints | No saved run | No saved run | No saved run |
+| QSED Stage 1 step 8,000, MNN + PoseLib | 46.25 | 58.57 | 68.44 |
+| QSED Stage 1 step 8,000, MNN + patch ECC + PoseLib | 45.22 | 58.14 | 68.17 |
 
-The checked-in pair index contains 1,500 entries. The workspace archives, notebook outputs, and logs do not contain a current MegaDepth-1500 report, and the image dataset is missing. The bundled files have an `.npz` extension but load as pickled dictionaries, while the QSED evaluator currently expects an NPZ context manager. Running locally requires the referenced images and either standard NPZ indices or a loader that accepts the bundled format. [Pair indices](../indices/megadepth_indices/) · [QSED pose evaluator](../scripts/eval_megadepth.py#L117) · [RIPE Table 2](https://openaccess.thecvf.com/content/ICCV2025/papers/Kunzel_RIPE_Reinforcement_Learning_on_Unlabeled_Image_Pairs_for_Robust_Keypoint_ICCV_2025_paper.pdf)
+The full run used 2,048 keypoints, a 1,200 px long side, and PoseLib at 0.5 px. Patch ECC accepted 207,518 keypoint updates and lowered pose AUC at all three thresholds. Sparse Stage 1 also remained below RIPE by 8.86, 9.77, and 9.59 percentage points. [Benchmark report](benchmarks/megadepth/stage1/megadepth_results.txt) · [Per-pair pose errors](benchmarks/megadepth/stage1/megadepth_per_pair.csv) · [RIPE Table 2](https://openaccess.thecvf.com/content/ICCV2025/papers/Kunzel_RIPE_Reinforcement_Learning_on_Unlabeled_Image_Pairs_for_Robust_Keypoint_ICCV_2025_paper.pdf)
+
+The evaluator accepts the official Glue Factory export with `views.txt`, `pairs.txt`, and `images/`. It also reads standard NPZ files and the bundled LoFTR indices, which load as pickled dictionaries. The official export contains 1,500 pairs of 806 unique images. Camera calibration and ground-truth poses come from its metadata. [Official dataset archive](https://cvg-data.inf.ethz.ch/megadepth/) · [Pair indices](../indices/megadepth_indices/) · [QSED pose evaluator](../scripts/eval_megadepth.py)
+
+MegaDepth estimates calibrated relative pose across 3D scenes. Its ECC variant aligns a small patch around each tentative match and refines the target keypoint before PoseLib. The HPatches method uses whole-image ECC to refine a homography. Both MegaDepth runs use the same Stage 1 weights and mutual nearest-neighbor matches. Patch refinement uses the image intensities, and ground-truth poses are used to score the estimates.
+
+```text
+python scripts/eval_megadepth.py --dataset-dir data/megadepth1500 --checkpoint checkpoints/qsed_fusion/qsed_fusion_stage1_step8000.pt --refine-ecc --output-dir outputs/ripe_audit/megadepth_stage1_ecc
+```
 
 1. The QSED archive contains the same checkpoint as the local final file, byte for byte. Its metadata says Stage 2 step **18,000**. The log shows the run launched without `--pairs-csv`, so it used synthetic fallback pairs. Logged average inliers fell from **203.25** at the first Stage 2 step to **13.50** at step 18,000. The log subsequently shows a missing PoseLib import. The warmup checkpoint is the strongest measured starting point under the controlled OpenCV comparison.
 2. QSED's archived warmup and final files require the timm ResNet encoder. The old evaluator could silently load only the compatible weights into the local ResNet fallback. The first local warmup run reproduced that bug. Its **20.06 / 44.51 / 55.18** result is invalid for comparing these checkpoints. The revised loader reconstructs the encoder from saved weights and loads the full state strictly.
@@ -101,7 +110,7 @@ train/scene_a/view_01.jpg,train/scene_b/view_02.jpg,-1
 ```text
 python scripts/train.py --stage 2 --resume checkpoints/qsed_fusion/qsed_fusion_stage1_step8000.pt --pairs-csv data/train_pairs.csv --root-dir data --steps-stage2 20000 --output-dir checkpoints/qsed_fusion_geometry
 python scripts/eval_hpatches.py --checkpoint checkpoints/qsed_fusion_geometry/qsed_fusion_final.pt --output-dir outputs/ripe_audit/real_pair_finetune
-python scripts/eval_megadepth.py --dataset-dir data/megadepth_test_1500 --checkpoint checkpoints/qsed_fusion_geometry/qsed_fusion_final.pt
+python scripts/eval_megadepth.py --dataset-dir data/megadepth1500 --checkpoint checkpoints/qsed_fusion_geometry/qsed_fusion_final.pt
 ```
 
 For a fresh QSED warmup, use `python scripts/train.py --stage 1 --image-dir data/train_images --steps-stage1 8000 --output-dir checkpoints/qsed_fusion_geometry_warmup`. Evaluate intermediate checkpoints on a validation split drawn from training scenes before running the final test benchmarks. A low accepted-pair rate is a reason to inspect pair overlap and match quality before extending the schedule.
@@ -116,7 +125,7 @@ python scripts/eval_hpatches.py --dataset-dir ../data/hpatches-sequences-release
 ## Verification and remaining benchmark work
 
 - Both projects' test suites passed on the local RTX 3050. Two CPU Gloo ranks also completed both QSED stages with gradient accumulation using a file rendezvous. CUDA/NCCL DDP remains unverified locally.
-- The HPatches comparisons use the saved QSED weights. Both training loops were smoke-tested, and Stage 2 completed with the COCO-derived manifest. The MegaDepth evaluator's PoseLib path recovered a synthetic calibrated pose to within 0.1°. That test used synthetic correspondences.
+- The HPatches and MegaDepth comparisons use the saved QSED weights. The MegaDepth run processed all 1,500 official pairs, and its AUCs were recomputed from the saved errors. Both training loops were smoke-tested, and Stage 2 completed with the COCO-derived manifest.
 - Synthetic homographies supply supervision during warmup. Report the completed method's supervision as **H + Pair** when both stages are used. The RIPE paper's published row uses pair labels.
 
 The [benchmark archive](benchmarks/) documents the retained result files. The Stage 1 PoseLib score for 540 pairs was recomputed from the [580-pair CSV](benchmarks/hpatches/stage1_sparse_all_sequences/hpatches_per_pair.csv) using the eight Glue Factory exclusions.
