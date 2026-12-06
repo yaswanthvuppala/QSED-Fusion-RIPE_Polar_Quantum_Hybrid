@@ -1,6 +1,7 @@
 # Datasets, trained weights, and generated runs
 /data/
 /QVN-RIPE_EndToEnd_Quantum_RL/data/
+/thirdparty/
 checkpoints/
 outputs/
 *.pt

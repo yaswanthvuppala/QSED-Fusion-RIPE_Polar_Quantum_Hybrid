@@ -14,6 +14,8 @@ def main():
     p.add_argument("--ckpt-full", default=None)
     p.add_argument("--output-csv", default="outputs/qsed_fusion_ablation_table.csv")
     args = p.parse_args()
+    if not any([args.ckpt_no_polar, args.ckpt_no_gate, args.ckpt_full]):
+        p.error("At least one explicit checkpoint path (--ckpt-no-polar, --ckpt-no-gate, or --ckpt-full) is required")
     with open(args.config) as fp:
         base_cfg = yaml.safe_load(fp)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -23,9 +25,9 @@ def main():
         ("Variant 3: Full QSED-Fusion-RIPE (Polar Ring + FiLM Gate)", {"use_polar_quantum": True, "use_gated_fusion": True}, args.ckpt_full),
     ]
     rows = [
-        ["Prev Baseline: QSED-24D (n=5,y=3)", "24", "22.10", "37.85", "43.18", "35.62", "9.04", "1.56"],
-        ["Prev Baseline: QSED Entropy+Euclidean Aug", "1072", "0.17", "0.17", "0.17", "-", "-", "3.32"],
-        ["Paper Target: RIPE (Künzel et al. 2025)", "256", "37.93", "58.93", "69.20", "-", "-", "0.47"],
+        ["[Historical Baseline] QSED-24D (n=5,y=3)", "24", "22.10", "37.85", "43.18", "35.62", "9.04", "1.56"],
+        ["[Historical Baseline] QSED Entropy+Euclidean Aug", "1072", "0.17", "0.17", "0.17", "-", "-", "3.32"],
+        ["[Paper-Reported Reference] RIPE (Künzel et al. 2025)", "256", "37.93", "58.93", "69.20", "-", "-", "0.47"],
     ]
     for name, overrides, ckpt in variants:
         if ckpt is None:
@@ -40,7 +42,7 @@ def main():
         res = evaluate_hpatches(model, args.dataset_dir, output_dir=f"outputs/ablation_fusion_{name[:9].replace(' ', '_')}", model_label=name)
         rows.append([name, "256", f"{res['all']['AUC@1px']:.2f}", f"{res['all']['AUC@3px']:.2f}", f"{res['all']['AUC@5px']:.2f}", f"{res['illumination']['AUC@1px']:.2f}", f"{res['viewpoint']['AUC@1px']:.2f}", f"{res['latency_s']:.4f}"])
     os.makedirs(os.path.dirname(args.output_csv) or ".", exist_ok=True)
-    with open(args.output_csv, "w", newline="") as fp:
+    with open(args.output_csv, "w", newline="", encoding="utf-8") as fp:
         w = csv.writer(fp); w.writerow(["Method", "Dim", "All_AUC@1px", "All_AUC@3px", "All_AUC@5px", "Illum_AUC@1px", "View_AUC@1px", "Latency_s"]); w.writerows(rows)
 
 

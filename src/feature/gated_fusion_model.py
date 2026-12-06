@@ -13,6 +13,7 @@ Key Architectural Upgrades over Previous QSED Runs & RIPE:
 
 from __future__ import annotations
 import math
+import os
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import torch
@@ -356,13 +357,26 @@ def build_qsed_fusion_model(cfg: dict, checkpoint_state=None) -> QSEDFusionRipeM
 
 
 def load_qsed_fusion_checkpoint(path, fallback_cfg: dict, device: torch.device, *, quantum_residual_weight=None) -> QSEDFusionRipeModel:
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError(f"QSED checkpoint not found: {path}")
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     state = checkpoint.get("model_state_dict", checkpoint)
+    if not isinstance(state, dict) or not state:
+        raise ValueError(f"Checkpoint contains no model state_dict: {path}")
     cfg = checkpoint.get("cfg", fallback_cfg)
     if quantum_residual_weight is not None:
         cfg = {"model": {**cfg.get("model", cfg), "quantum_residual_weight": quantum_residual_weight}}
     model = build_qsed_fusion_model(cfg, checkpoint_state=state)
-    model.load_state_dict(state)
+    model_keys = set(model.state_dict().keys())
+    ckpt_keys = set(state.keys())
+    if model_keys != ckpt_keys:
+        missing = sorted(model_keys - ckpt_keys)
+        unexpected = sorted(ckpt_keys - model_keys)
+        raise RuntimeError(
+            f"State dict key mismatch for QSED checkpoint {path}: "
+            f"missing={missing[:8]} (total {len(missing)}), unexpected={unexpected[:8]} (total {len(unexpected)})"
+        )
+    model.load_state_dict(state, strict=True)
     stage = checkpoint.get("stage")
     trained_on_pairs = checkpoint.get("cfg", {}).get("training", {}).get("stage2_real_pairs")
     model.supervision = "H" if stage == 1 else ("H+Pair" if stage == 2 and trained_on_pairs else "—")

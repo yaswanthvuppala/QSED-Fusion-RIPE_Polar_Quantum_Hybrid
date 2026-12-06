@@ -1,5 +1,6 @@
 """QVN-RIPE: End-to-End Deep Quantum-Statistical Keypoint Network."""
 from __future__ import annotations
+import os
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import torch
@@ -286,3 +287,35 @@ def build_qvn_ripe_model(cfg: dict, checkpoint_state=None) -> QVNRipeModel:
         train_max_cells=m.get("train_max_cells", 1536),
         use_timm=None if checkpoint_state is None else any(k.startswith("encoder.timm_backbone.") for k in checkpoint_state),
     )
+
+
+def load_qvn_ripe_checkpoint(path: str, fallback_cfg: dict, device: torch.device) -> QVNRipeModel:
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError(f"QVN checkpoint not found: {path}")
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    state = checkpoint.get("model_state_dict", checkpoint) if isinstance(checkpoint, dict) else checkpoint
+    if not isinstance(state, dict) or not state:
+        raise ValueError(f"Checkpoint contains no model state_dict: {path}")
+    ckpt_cfg = checkpoint.get("cfg", fallback_cfg) if isinstance(checkpoint, dict) else fallback_cfg
+    # Infer structural flags from saved weights if cfg omits them or differs
+    m_cfg = dict(ckpt_cfg.get("model", ckpt_cfg))
+    if "use_quantum_branch" not in m_cfg:
+        m_cfg["use_quantum_branch"] = any(k.startswith("quantum_layer.") for k in state)
+    if "use_entropy_gate" not in m_cfg:
+        m_cfg["use_entropy_gate"] = any(k.startswith("spectral_gate_mlp.") for k in state)
+    resolved_cfg = {"model": m_cfg}
+    model = build_qvn_ripe_model(resolved_cfg, checkpoint_state=state)
+    model_keys = set(model.state_dict().keys())
+    ckpt_keys = set(state.keys())
+    if model_keys != ckpt_keys:
+        missing = sorted(model_keys - ckpt_keys)
+        unexpected = sorted(ckpt_keys - model_keys)
+        raise RuntimeError(
+            f"State dict key mismatch for QVN checkpoint {path}: "
+            f"missing={missing[:8]} (total {len(missing)}), unexpected={unexpected[:8]} (total {len(unexpected)})"
+        )
+    model.load_state_dict(state, strict=True)
+    stage = checkpoint.get("stage") if isinstance(checkpoint, dict) else None
+    trained_on_pairs = ckpt_cfg.get("training", {}).get("stage2_real_pairs") if isinstance(ckpt_cfg, dict) else None
+    model.supervision = "H" if stage == 1 else ("H+Pair" if stage == 2 and trained_on_pairs else "—")
+    return model.to(device).eval()

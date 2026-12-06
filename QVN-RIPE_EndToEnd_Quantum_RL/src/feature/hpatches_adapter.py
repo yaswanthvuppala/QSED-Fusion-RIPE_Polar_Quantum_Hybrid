@@ -301,7 +301,7 @@ def get_hpatches_sequences(dataset_dir: str) -> List[Dict[str, str]]:
         # Verify it contains the expected files
         ref_img = os.path.join(seq_path, "1.ppm")
         if not os.path.isfile(ref_img):
-            continue
+            raise FileNotFoundError(f"Missing HPatches reference image: {ref_img}")
 
         sequences.append({
             "name": entry,
@@ -337,18 +337,24 @@ def get_sequence_pairs(seq_path: str) -> List[Dict[str, str]]:
     """
     pairs = []
     ref_path = os.path.join(seq_path, "1.ppm")
+    if not os.path.isfile(ref_path):
+        raise FileNotFoundError(f"Missing HPatches reference image: {ref_path}")
 
     for k in range(2, 7):
         tgt_path = os.path.join(seq_path, f"{k}.ppm")
         h_path = os.path.join(seq_path, f"H_1_{k}")
 
-        if os.path.isfile(tgt_path) and os.path.isfile(h_path):
-            pairs.append({
-                "ref_path": ref_path,
-                "tgt_path": tgt_path,
-                "H_path": h_path,
-                "pair_name": f"1-{k}",
-            })
+        if not os.path.isfile(tgt_path):
+            raise FileNotFoundError(f"Missing HPatches target image: {tgt_path}")
+        if not os.path.isfile(h_path):
+            raise FileNotFoundError(f"Missing HPatches homography file: {h_path}")
+
+        pairs.append({
+            "ref_path": ref_path,
+            "tgt_path": tgt_path,
+            "H_path": h_path,
+            "pair_name": f"1-{k}",
+        })
 
     return pairs
 
@@ -359,16 +365,16 @@ def get_sequence_pairs(seq_path: str) -> List[Dict[str, str]]:
 
 RIPE_PAPER_HPATCHES_RESULTS = {
     # Method: (Category, Dim, Supervision Label, AUC@1px, AUC@3px, AUC@5px)
-    "Eff. LoFTR (CVPR'24)": ("(Semi-)Dense", "Dense", "D", 42.38, 63.26, 72.75),
-    "Mast3r (ECCV'24)":     ("(Semi-)Dense", "Dense", "D", 29.63, 54.04, 66.86),
-    "RoMa (CVPR'24)":       ("(Semi-)Dense", "Dense", "D", 38.38, 63.75, 73.37),
-    "SIFT (IJCV'04)":       ("Sparse", "128", "—", 29.98, 53.93, 65.01),
-    "SuperPoint (CVPRW'18)":("Sparse", "256", "H", 36.61, 56.92, 67.28),
-    "DISK (NeurIPS'20)":    ("Sparse", "128", "P/D", 37.54, 57.68, 68.08),
-    "ALIKED (TIM'23)":      ("Sparse", "128", "P+H", 31.95, 57.65, 69.35),
-    "SiLK (ICCV'23)":       ("Sparse", "128", "H", 39.05, 57.96, 67.64),
-    "DeDoDe-B (3DV'24)":    ("Sparse", "256", "P", 39.88, 60.59, 70.36),
-    "RIPE (Künzel et al. 2025)": ("Sparse", "256", "Pair", 37.93, 58.93, 69.20),
+    "[Paper-Reported Reference] Eff. LoFTR (CVPR'24)": ("(Semi-)Dense", "Dense", "D", 42.38, 63.26, 72.75),
+    "[Paper-Reported Reference] Mast3r (ECCV'24)":     ("(Semi-)Dense", "Dense", "D", 29.63, 54.04, 66.86),
+    "[Paper-Reported Reference] RoMa (CVPR'24)":       ("(Semi-)Dense", "Dense", "D", 38.38, 63.75, 73.37),
+    "[Paper-Reported Reference] SIFT (IJCV'04)":       ("Sparse", "128", "—", 29.98, 53.93, 65.01),
+    "[Paper-Reported Reference] SuperPoint (CVPRW'18)":("Sparse", "256", "H", 36.61, 56.92, 67.28),
+    "[Paper-Reported Reference] DISK (NeurIPS'20)":    ("Sparse", "128", "P/D", 37.54, 57.68, 68.08),
+    "[Paper-Reported Reference] ALIKED (TIM'23)":      ("Sparse", "128", "P+H", 31.95, 57.65, 69.35),
+    "[Paper-Reported Reference] SiLK (ICCV'23)":       ("Sparse", "128", "H", 39.05, 57.96, 67.64),
+    "[Paper-Reported Reference] DeDoDe-B (3DV'24)":    ("Sparse", "256", "P", 39.88, 60.59, 70.36),
+    "[Paper-Reported Reference] RIPE (Künzel et al. 2025)": ("Sparse", "256", "Pair", 37.93, 58.93, 69.20),
 }
 
 
@@ -380,27 +386,28 @@ def format_ripe_comparison_table(
     dim: int = 24
 ) -> str:
     """
-    Format a clean comparison table comparing our results directly with
-    Table 2 (HPatches Homography Estimation) from the RIPE paper (arXiv:2507.04839).
+    Format a comparison table pairing locally measured results with
+    [Paper-Reported Reference] figures from RIPE Table 2 (arXiv:2507.04839).
     """
     lines = []
-    lines.append("=" * 78)
-    lines.append("   COMPARISON: RIPE Paper (Table 2) vs QSED on HPatches Benchmark")
-    lines.append("=" * 78)
-    lines.append(f"  {'Category':<14} | {'Method':<25} | {'Dim':>5} | {'Label':^5} | {'AUC@1px':>7} | {'AUC@3px':>7} | {'AUC@5px':>7}")
-    lines.append("  " + "-" * 74)
+    lines.append("=" * 92)
+    lines.append("   COMPARISON: [Paper-Reported Reference] RIPE Table 2 vs Measured Run on HPatches")
+    lines.append("=" * 92)
+    lines.append(f"  {'Category':<14} | {'Method':<48} | {'Dim':>5} | {'Label':^5} | {'AUC@1px':>7} | {'AUC@3px':>7} | {'AUC@5px':>7}")
+    lines.append("  " + "-" * 88)
 
     curr_cat = None
     for method, (cat, m_dim, label, a1, a3, a5) in RIPE_PAPER_HPATCHES_RESULTS.items():
         if cat != curr_cat:
             curr_cat = cat
-            lines.append(f"  [{cat}]")
-        lines.append(f"  {'':<14} | {method:<25} | {m_dim:>5} | {label:^5} | {a1:>6.2f}% | {a3:>6.2f}% | {a5:>6.2f}%")
+            lines.append(f"  [{cat} — Paper-Reported Reference]")
+        lines.append(f"  {'':<14} | {method:<48} | {m_dim:>5} | {label:^5} | {a1:>6.2f}% | {a3:>6.2f}% | {a5:>6.2f}%")
 
-    lines.append("  " + "=" * 74)
-    lines.append(f"  {'Proposed':<14} | {model_name:<25} | {dim:>5} | {'Entropy':^5} | {our_auc1:>6.2f}% | {our_auc3:>6.2f}% | {our_auc5:>6.2f}%")
-    lines.append("=" * 78)
+    lines.append("  " + "=" * 88)
+    lines.append(f"  {'Measured Run':<14} | {model_name:<48} | {dim:>5} | {'Entropy':^5} | {our_auc1:>6.2f}% | {our_auc3:>6.2f}% | {our_auc5:>6.2f}%")
+    lines.append("=" * 92)
+    lines.append("  Note: [Paper-Reported Reference] rows are copied from arXiv:2507.04839 Table 2, not measured here.")
     lines.append("  Supervision Labels: D=Depth, P=Pose/Position, H=Homography Augmentations,")
     lines.append("                      Pair=Binary Pair Labels, Entropy=Local Density Matrix")
-    lines.append("=" * 78)
+    lines.append("=" * 92)
     return "\n".join(lines)

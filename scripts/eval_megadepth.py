@@ -11,15 +11,15 @@ from src.feature.gated_fusion_model import load_qsed_fusion_checkpoint
 from src.losses.hybrid_epipolar_losses import mutual_nearest_neighbor_gpu
 
 RIPE_MEGADEPTH = {
-    "Eff. LoFTR (CVPR'24)": ("Dense", "D", 64.63, 78.03, 87.21),
-    "RoMa (CVPR'24)": ("Dense", "D", 68.28, 80.53, 88.77),
-    "SIFT (IJCV'04)": ("128", "—", 37.29, 50.61, 61.89),
-    "SuperPoint (CVPRW'18)": ("256", "H", 49.50, 62.51, 72.12),
-    "DISK (NeurIPS'20)": ("128", "P/D", 51.83, 64.49, 74.30),
-    "ALIKED (TIM'23)": ("128", "P+H", 56.71, 69.86, 79.54),
-    "DeDoDe-B (3DV'24)": ("256", "P", 55.02, 67.99, 77.31),
-    "RIPE (Künzel et al. 2025)": ("256", "Pair", 55.11, 68.34, 78.03),
-    "QSED-24D (Prev Baseline)": ("24", "Entr", 0.20, 0.77, 3.58),
+    "[Paper-Reported Reference] Eff. LoFTR (CVPR'24)": ("Dense", "D", 64.63, 78.03, 87.21),
+    "[Paper-Reported Reference] RoMa (CVPR'24)": ("Dense", "D", 68.28, 80.53, 88.77),
+    "[Paper-Reported Reference] SIFT (IJCV'04)": ("128", "—", 37.29, 50.61, 61.89),
+    "[Paper-Reported Reference] SuperPoint (CVPRW'18)": ("256", "H", 49.50, 62.51, 72.12),
+    "[Paper-Reported Reference] DISK (NeurIPS'20)": ("128", "P/D", 51.83, 64.49, 74.30),
+    "[Paper-Reported Reference] ALIKED (TIM'23)": ("128", "P+H", 56.71, 69.86, 79.54),
+    "[Paper-Reported Reference] DeDoDe-B (3DV'24)": ("256", "P", 55.02, 67.99, 77.31),
+    "[Paper-Reported Reference] RIPE (Künzel et al. 2025)": ("256", "Pair", 55.11, 68.34, 78.03),
+    "[Historical Baseline] QSED-24D (Prev Baseline)": ("24", "Entr", 0.20, 0.77, 3.58),
 }
 
 
@@ -255,16 +255,16 @@ def main():
 
     aucs = compute_pose_auc([row[3] for row in rows])
     os.makedirs(args.output_dir, exist_ok=True)
-    lines = ["=" * 78, "  MegaDepth-1500 Comparison (RIPE Table 2 Left vs QSED-Fusion-RIPE)", "=" * 78]
+    lines = ["=" * 92, "  MegaDepth-1500 Comparison ([Paper-Reported Reference] RIPE Table 2 Left vs Measured Run)", "=" * 92]
     lines.append(f"Pairs: {len(pairs)} | Dataset: {layout} | Checkpoint: {args.checkpoint}")
     lines.append(f"Top K: {args.top_k} | Long side: {args.long_side} | Estimator: {args.estimator} | RANSAC threshold: {args.ransac_thresh}px")
     for m, (dim, lab, a5, a10, a20) in RIPE_MEGADEPTH.items():
-        lines.append(f"  {m:<27} | {dim:>5} | {lab:^5} | {a5:>6.2f}% | {a10:>6.2f}% | {a20:>6.2f}%")
-    lines.append(f"  {'QSED-Fusion-RIPE (Ours)':<27} | {model.descriptor_dim:>5} | {model.supervision:^5} | {aucs['AUC@5']:>6.2f}% | {aucs['AUC@10']:>6.2f}% | {aucs['AUC@20']:>6.2f}%")
+        lines.append(f"  {m:<48} | {dim:>5} | {lab:^5} | {a5:>6.2f}% | {a10:>6.2f}% | {a20:>6.2f}%")
+    lines.append(f"  {'[Measured Run] QSED-Fusion-RIPE (Ours)':<48} | {model.descriptor_dim:>5} | {model.supervision:^5} | {aucs['AUC@5']:>6.2f}% | {aucs['AUC@10']:>6.2f}% | {aucs['AUC@20']:>6.2f}%")
     columns = ["image0", "image1", "num_matches", "sparse_pose_error_deg"]
     if args.refine_ecc:
         ecc = compute_pose_auc([row[5] for row in rows])
-        lines.append(f"  {'QSED-Fusion-RIPE + patch ECC':<27} | {model.descriptor_dim:>5} | {model.supervision:^5} | {ecc['AUC@5']:>6.2f}% | {ecc['AUC@10']:>6.2f}% | {ecc['AUC@20']:>6.2f}%")
+        lines.append(f"  {'[Measured Run] QSED-Fusion-RIPE + patch ECC':<48} | {model.descriptor_dim:>5} | {model.supervision:^5} | {ecc['AUC@5']:>6.2f}% | {ecc['AUC@10']:>6.2f}% | {ecc['AUC@20']:>6.2f}%")
         lines.append(f"Patch ECC accepted {sum(row[4] for row in rows)} updates in {sum(bool(row[4]) for row in rows)} pairs.")
         columns.extend(["num_ecc_refinements", "ecc_pose_error_deg"])
     report = "\n".join(lines)
